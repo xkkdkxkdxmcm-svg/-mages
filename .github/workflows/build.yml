@@ -1,0 +1,45 @@
+name: APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Dosyalari yerine koy
+        run: |
+          mkdir -p src/main/java/com/images
+          koy() {
+            [ -f "$2" ] && return
+            f=$(find . -iname "$1" -not -path './.git/*' | head -n1)
+            if [ -z "$f" ]; then echo "EKSIK DOSYA: $1"; exit 1; fi
+            cp "$f" "$2"
+          }
+          koy settings.gradle settings.gradle
+          koy build.gradle build.gradle
+          koy AndroidManifest.xml src/main/AndroidManifest.xml
+          koy MainActivity.java src/main/java/com/images/MainActivity.java
+          koy Downloader.java src/main/java/com/images/Downloader.java
+      - name: Yapay zeka motorunu derle
+        run: |
+          git clone --depth 1 --branch master-1307-0a45f1e --recursive --shallow-submodules https://github.com/leejet/stable-diffusion.cpp /tmp/sd
+          cmake -S /tmp/sd -B /tmp/sd/build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF \
+            -DSD_WEBP=OFF -DSD_WEBM=OFF -DSD_OPENSSL=OFF
+          cmake --build /tmp/sd/build --target sd-cli
+          mkdir -p src/main/jniLibs/arm64-v8a
+          cp /tmp/sd/build/bin/sd-cli src/main/jniLibs/arm64-v8a/libsd.so
+          $ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip src/main/jniLibs/arm64-v8a/libsd.so
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.9'
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v6
+        with:
+          name: images-apk
+          path: build/outputs/apk/debug/*.apk
